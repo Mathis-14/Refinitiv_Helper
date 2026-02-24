@@ -1,0 +1,63 @@
+# Data files
+data/
+extraction/
+help_doc/
+
+#Personal docs
+docs/legacy
+
+# Utility scripts
+utilities/export_vibe_recent.py
+
+# Conversation logs
+m_conv/
+
+# PDF files
+*.pdf
+
+# Documentation files
+new_plan.md
+research_report.md
+docs/legacy/
+
+# Environment
+venv/
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+
+# Logs
+*.log
+
+
+.DS_Store
+
+# Python specific
+*.py[cod]
+
+# Test specific
+*.spec
+
+# Coverage
+.coverage
+*.cover
+
+# Build artifacts
+build/
+dist/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# MyPy
+.mypy_cache/
+
+# VS Code
+.vscode/
