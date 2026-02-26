@@ -2,9 +2,11 @@
 data/
 extraction/
 help_doc/
+scripts/options/*.csv
 
 #Personal docs
 docs/legacy
+docs/REFINITIV_API_COMPLETE_REFERENCE.md
 
 # Utility scripts
 utilities/export_vibe_recent.py

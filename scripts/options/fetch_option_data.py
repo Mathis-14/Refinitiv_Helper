@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
-"""
-Script to fetch option pricing data 
+import lseg.data as rd
+import pandas as pd
+from pathlib import Path
+from lseg.data.content.ipa.financial_contracts import eti_option as option
 
-This script demonstrates how to use the option.Definition function to fetch
-pricing data for options, including implied volatility and Greeks.
-"""
-
-from refinitiv.data.content.ipa.financial_contracts import option
-
-
-def fetch_option_data(underlying_type, instrument_code, pricing_parameters, fields):
+def fetch_option_data(instrument_code: str, fields: list):
     """
-    Fetch pricing data for an option.
-    
-    Args:
-        underlying_type (option.UnderlyingType): Type of underlying asset.
-        instrument_code (str): The RIC or identifier for the option.
-        pricing_parameters (option.PricingParameters): Parameters for pricing.
-        fields (list): List of fields to retrieve.
-    
-    Returns:
-        pandas.DataFrame: DataFrame containing the option data.
+    Fetch current pricing data for an exchange-traded option.
     """
+    pricing_parameters = option.PricingParameters(
+        volatility_type="Implied"
+    )
+    
     response = option.Definition(
-        underlying_type=underlying_type,
         instrument_code=instrument_code,
         pricing_parameters=pricing_parameters,
         fields=fields
@@ -31,26 +20,11 @@ def fetch_option_data(underlying_type, instrument_code, pricing_parameters, fiel
     
     return response.data.df
 
-
 def main():
-    """
-    Main function to demonstrate fetching option data.
-    """
-    import refinitiv.data as rd
-    from datetime import datetime
-    
-    # Open a session
+    # Open LSEG session
     rd.open_session()
     
     try:
-        # Example: Fetch data for an option
-        print("Fetching data for an option...")
-        
-        pricing_parameters = option.PricingParameters(
-            valuation_date=datetime(2022, 1, 12, 0, 0, 0),
-            volatility_type="Implied"
-        )
-        
         fields = [
             "InstrumentCode",
             "ExerciseType",
@@ -67,19 +41,30 @@ def main():
             "ErrorMessage"
         ]
         
+        # Fetch the data
+        instrument = "LVMH1W5300aC6.EX"
         option_df = fetch_option_data(
-            option.UnderlyingType.ETI,
-            "AAPLA192405000.U",
-            pricing_parameters,
-            fields
+            instrument_code=instrument,
+            fields=fields
         )
         
-        print(option_df)
+        # Configure Pandas display options for terminal output
+        pd.set_option('display.max_columns', None)
+        pd.set_option('display.width', 1000)
+        
+        print(f"--- Option Pricing Data for {instrument} ---")
+        print(option_df.to_string(index=False))
+        
+        # Resolve script directory and define output path
+        script_dir = Path(__file__).resolve().parent
+        output_filepath = script_dir / "option_pricing_data.csv"
+        
+        # Save to CSV
+        option_df.to_csv(output_filepath, index=False)
+        print(f"\nData successfully saved to: {output_filepath}")
         
     finally:
-        # Close the session
         rd.close_session()
-
 
 if __name__ == "__main__":
     main()

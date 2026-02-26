@@ -7,7 +7,7 @@ news headlines and the rd.delivery.endpoint_request.Definition function to fetch
 full news stories.
 """
 
-import refinitiv.data as rd
+import lseg.data as rd
 from datetime import datetime, timedelta
 
 
@@ -83,15 +83,37 @@ def main():
                 story = fetch_news_story(story_id)
                 
                 if 'newsItem' in story.keys():
-                    story_text = story['newsItem']['contentSet']['inlineData']['$']
-                    topics = story['newsItem']['contentMeta']['subject']
-                    rics = [x for x in story['newsItem']['assert'] if x['_qcode'].startswith("R:")]
-                    q_codes = [d['_qcode'] for d in topics]
-                    pIDs_mentioned = [x for x in q_codes if x.startswith("P:")]
-                    RICs_mentioned = [d['_qcode'] for d in rics]
-                    urgency = story['newsItem']['contentMeta']['urgency']['$']
+                    # Handle the new data structure where inlineData might be a list
+                    news_item = story['newsItem']
+                    content_set = news_item.get('contentSet', {})
+                    inline_data = content_set.get('inlineData', [])
                     
-                    print(f"\nStory Text: {story_text[:200]}...")
+                    # Extract story text - handle both list and dict cases
+                    if isinstance(inline_data, list) and len(inline_data) > 0:
+                        story_text = inline_data[0].get('$', '')
+                    elif isinstance(inline_data, dict):
+                        story_text = inline_data.get('$', '')
+                    else:
+                        story_text = ''
+                    
+                    # Extract topics
+                    content_meta = news_item.get('contentMeta', {})
+                    topics = content_meta.get('subject', [])
+                    q_codes = [d.get('_qcode', '') for d in topics if isinstance(d, dict)]
+                    
+                    # Extract RICs from assertions
+                    assertions = news_item.get('assert', [])
+                    rics = [x for x in assertions if isinstance(x, dict) and x.get('_qcode', '').startswith("R:")]
+                    RICs_mentioned = [d.get('_qcode', '') for d in rics]
+                    
+                    # Extract urgency
+                    urgency_meta = content_meta.get('urgency', {})
+                    urgency = urgency_meta.get('$', '') if isinstance(urgency_meta, dict) else ''
+                    
+                    # Extract pIDs (person IDs)
+                    pIDs_mentioned = [x for x in q_codes if x.startswith("P:")]
+                    
+                    print(f"\nStory Text: {story_text[:200] if story_text else 'No text available'}...")
                     print(f"Q Codes: {q_codes}")
                     print(f"pIDs Mentioned: {pIDs_mentioned}")
                     print(f"RICs Mentioned: {RICs_mentioned}")
