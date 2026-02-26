@@ -126,8 +126,10 @@ def discover_and_export_bonds(args):
         df = fetch_multiple_bonds_data(bonds)
         
         if df is not None and not df.empty:
+            # Format data for display
+            formatted_df = format_bond_data_for_display(df)
             print(f"\n📊 Bond Data:")
-            print(df)
+            print(formatted_df.to_string(index=False))
             
             # Export if requested
             if args.export:
@@ -137,6 +139,7 @@ def discover_and_export_bonds(args):
                 else:
                     export_file = args.export
                 
+                # Export the original (unformatted) DataFrame for CSV
                 df.to_csv(export_file, index=False)
                 print(f"\n✅ Data exported to {export_file}")
         else:
@@ -148,21 +151,20 @@ def discover_and_export_bonds(args):
 
 def fetch_multiple_bonds_data(bond_codes):
     """
-    Fetch pricing data for multiple bonds.
+    Fetch and properly parse pricing data for multiple bonds.
     
     Args:
         bond_codes (list): List of bond RICs
         
     Returns:
-        DataFrame: Combined data for all bonds
+        DataFrame: Combined data for all bonds with parsed fields
     """
     if not bond_codes:
         return None
     
     try:
-        # Fetch data for each bond individually and combine
-        # Note: rdf.Definitions is not available in current API version
         results = []
+        skipped_bonds = []
         
         for bond_code in bond_codes:
             try:
@@ -183,18 +185,76 @@ def fetch_multiple_bonds_data(bond_codes):
                 
                 if response and hasattr(response, 'data') and hasattr(response.data, 'df'):
                     df = response.data.df
-                    # Add bond code to identify each bond
-                    df['InstrumentCode'] = bond_code
-                    results.append(df)
+                    
+                    # Parse and reorganize data
+                    if not df.empty and 'InstrumentDescription' in df.columns:
+                        parsed_data = []
+                        for idx, row in df.iterrows():
+                            description = row['InstrumentDescription']
+                            parsed = parse_bond_description(description, bond_code)
+                            
+                            # Create organized row
+                            organized_row = {
+                                'InstrumentCode': bond_code,
+                                'Issuer': parsed['issuer'],
+                                'CouponRate': parsed['coupon_rate'],
+                                'MaturityDate': parsed['maturity_date'],
+                                'Currency': parsed['currency'],
+                                'Price': row.get('Price', None),
+                                'YieldPercent': row.get('YieldPercent', None),
+                                'GovernmentSpreadBp': row.get('GovernmentSpreadBp', None),
+                                'SectorRatingSpreadBp': row.get('SectorRatingSpreadBp', None),
+                                'MarketDataDate': row.get('MarketDataDate', None),
+                                'InstrumentDescription': description  # Keep original
+                            }
+                            parsed_data.append(organized_row)
+                        
+                        # Create new DataFrame with proper structure
+                        import pandas as pd
+                        organized_df = pd.DataFrame(parsed_data)
+                        
+                        # Convert dates to datetime
+                        if 'MaturityDate' in organized_df.columns:
+                            organized_df['MaturityDate'] = pd.to_datetime(organized_df['MaturityDate'])
+                        if 'MarketDataDate' in organized_df.columns:
+                            organized_df['MarketDataDate'] = pd.to_datetime(organized_df['MarketDataDate'])
+                            
+                        # Reorder columns logically
+                        column_order = [
+                            'InstrumentCode', 'Issuer', 'Currency',
+                            'CouponRate', 'MaturityDate', 'Price',
+                            'YieldPercent', 'GovernmentSpreadBp',
+                            'SectorRatingSpreadBp', 'MarketDataDate',
+                            'InstrumentDescription'
+                        ]
+                        
+                        # Only include columns that exist
+                        final_columns = [col for col in column_order if col in organized_df.columns]
+                        organized_df = organized_df[final_columns]
+                        
+                        results.append(organized_df)
+                    else:
+                        print(f"Warning: Empty or invalid data received for {bond_code}")
+                        skipped_bonds.append(bond_code)
+                else:
+                    print(f"Warning: No valid data in response for {bond_code}")
+                    skipped_bonds.append(bond_code)
                     
             except Exception as e:
                 print(f"Warning: Could not fetch data for {bond_code}: {e}")
+                skipped_bonds.append(bond_code)
                 continue
         
         if results:
-            import pandas as pd
-            return pd.concat(results, ignore_index=True)
+            final_df = pd.concat(results, ignore_index=True)
+            
+            # Inform user about skipped bonds if any
+            if skipped_bonds:
+                print(f"⚠️  Skipped {len(skipped_bonds)} bonds due to errors: {', '.join(skipped_bonds)}")
+                
+            return final_df
         else:
+            print("❌ No valid bond data could be retrieved")
             return None
         
     except Exception as e:
@@ -211,8 +271,103 @@ def close_session():
         print(f"Error closing session: {e}")
 
 
+def parse_bond_description(description, instrument_code):
+    """
+    Parse bond description string into components.
+    
+    Args:
+        description (str): Bond description string (e.g., "JPGV   1.300 02/01/28")
+        instrument_code (str): Bond RIC code (e.g., "JP2YT=RR")
+        
+    Returns:
+        dict: Parsed bond components
+    """
+    try:
+        # Extract currency from instrument code (first 2 chars)
+        currency = instrument_code[:2] if instrument_code else ''
+        
+        # Parse description components
+        parts = description.split()
+        issuer = parts[0] if len(parts) > 0 else ''
+        coupon = parts[1] if len(parts) > 1 else '0'
+        maturity_str = parts[2] if len(parts) > 2 else ''
+        
+        # Convert coupon to float
+        try:
+            coupon_rate = float(coupon)
+        except ValueError:
+            coupon_rate = 0.0
+            
+        # Parse maturity date (multiple formats)
+        maturity_date = None
+        if maturity_str:
+            try:
+                # Try DD/MM/YY format first
+                maturity_date = datetime.strptime(maturity_str, '%d/%m/%y')
+            except ValueError:
+                try:
+                    # Try MM/DD/YY format
+                    maturity_date = datetime.strptime(maturity_str, '%m/%d/%y')
+                except ValueError:
+                    try:
+                        # Try YYYY-MM-DD format
+                        maturity_date = datetime.strptime(maturity_str, '%Y-%m-%d')
+                    except ValueError:
+                        maturity_date = None
+                        
+        return {
+            'issuer': issuer,
+            'coupon_rate': coupon_rate,
+            'maturity_date': maturity_date,
+            'currency': currency
+        }
+        
+    except Exception as e:
+        print(f"Warning: Could not parse bond description '{description}': {e}")
+        return {
+            'issuer': '',
+            'coupon_rate': 0.0,
+            'maturity_date': None,
+            'currency': instrument_code[:2] if instrument_code else ''
+        }
+
+
+def format_bond_data_for_display(df):
+    """Format bond data for better terminal display."""
+    if df.empty:
+        return df
+        
+    # Import pandas locally to avoid circular import issues
+    import pandas as pd
+    
+    # Create display copy
+    display_df = df.copy()
+    
+    # Format numeric columns
+    if 'Price' in display_df.columns:
+        display_df['Price'] = display_df['Price'].apply(lambda x: f"{x:.3f}" if pd.notna(x) and x != '' else "")
+    if 'YieldPercent' in display_df.columns:
+        display_df['YieldPercent'] = display_df['YieldPercent'].apply(lambda x: f"{x:.3f}%" if pd.notna(x) and x != '' else "")
+    if 'CouponRate' in display_df.columns:
+        display_df['CouponRate'] = display_df['CouponRate'].apply(lambda x: f"{x:.3f}%" if pd.notna(x) and x != '' else "")
+    if 'GovernmentSpreadBp' in display_df.columns:
+        display_df['GovernmentSpreadBp'] = display_df['GovernmentSpreadBp'].apply(lambda x: f"{x:.1f}" if pd.notna(x) and x != '' and str(x) != '0' else "")
+    if 'SectorRatingSpreadBp' in display_df.columns:
+        display_df['SectorRatingSpreadBp'] = display_df['SectorRatingSpreadBp'].apply(lambda x: f"{x:.1f}" if pd.notna(x) and x != '' and str(x) != '0' else "")
+        
+    # Format date columns
+    if 'MaturityDate' in display_df.columns:
+        if pd.notna(display_df['MaturityDate']).any():
+            display_df['MaturityDate'] = display_df['MaturityDate'].dt.strftime('%Y-%m-%d')
+    if 'MarketDataDate' in display_df.columns:
+        if pd.notna(display_df['MarketDataDate']).any():
+            display_df['MarketDataDate'] = display_df['MarketDataDate'].dt.strftime('%Y-%m-%d %H:%M:%S')
+            
+    return display_df
+
+
 def fetch_bond_data(instrument_code, export_file=None):
-    """Fetch bond pricing data."""
+    """Fetch and properly parse bond pricing data."""
     try:
         response = bond.Definition(
             instrument_code=instrument_code,
@@ -222,20 +377,57 @@ def fetch_bond_data(instrument_code, export_file=None):
                 "Price",
                 "YieldPercent",
                 "GovernmentSpreadBp",
-                "SectorRatingSpreadBp"
+                "SectorRatingSpreadBp",
+                "MaturityDate",
+                "CouponRate",
+                "Currency"
             ]
         ).get_data()
         
         df = response.data.df
-        print(df)
         
-        if export_file:
-            # Generate unique filename with timestamp if no specific name provided
-            if export_file == 'auto':
-                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                export_file = f'data/output/bond_{instrument_code.replace("=", "").replace("/", "_")}_{timestamp}.csv'
-            df.to_csv(export_file, index=False)
-            print(f"Data exported to {export_file}")
+        # Parse and reorganize the data
+        if not df.empty:
+            parsed = parse_bond_description(df.iloc[0]['InstrumentDescription'], instrument_code)
+            
+            # Create organized DataFrame
+            organized_data = {
+                'InstrumentCode': instrument_code,
+                'Issuer': parsed['issuer'],
+                'CouponRate': parsed['coupon_rate'],
+                'MaturityDate': parsed['maturity_date'],
+                'Currency': parsed['currency'],
+                'Price': df.iloc[0].get('Price', None),
+                'YieldPercent': df.iloc[0].get('YieldPercent', None),
+                'GovernmentSpreadBp': df.iloc[0].get('GovernmentSpreadBp', None),
+                'SectorRatingSpreadBp': df.iloc[0].get('SectorRatingSpreadBp', None),
+                'MarketDataDate': df.iloc[0].get('MarketDataDate', None),
+                'InstrumentDescription': df.iloc[0]['InstrumentDescription']
+            }
+            
+            import pandas as pd
+            organized_df = pd.DataFrame([organized_data])
+            
+            # Format dates
+            if 'MaturityDate' in organized_df.columns:
+                organized_df['MaturityDate'] = pd.to_datetime(organized_df['MaturityDate'])
+            if 'MarketDataDate' in organized_df.columns:
+                organized_df['MarketDataDate'] = pd.to_datetime(organized_df['MarketDataDate'])
+            
+            # Display organized data
+            formatted_df = format_bond_data_for_display(organized_df)
+            print("📊 Bond Data:")
+            print(formatted_df.to_string(index=False))
+            
+            # Export if requested
+            if export_file:
+                if export_file == 'auto':
+                    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+                    export_file = f'data/output/bond_{instrument_code.replace("=", "").replace("/", "_")}_{timestamp}.csv'
+                organized_df.to_csv(export_file, index=False)
+                print(f"\n✅ Data exported to {export_file}")
+        else:
+            print("No bond data available")
             
     except Exception as e:
         print(f"Error fetching bond data: {e}")
